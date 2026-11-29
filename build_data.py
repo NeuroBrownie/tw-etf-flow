@@ -1,6 +1,8 @@
 """台股 ETF 法人進出表 — build the page data from the exchanges' raw daily files.
 
-  python3 build_data.py --root ~/tw-market-data --out data.json [--days 60]
+  python3 build_data.py --root ~/tw-market-data --out data.json [--days-dir build/days]
+
+Also writes one compact file per trading day since DAYS_FROM (--days-dir) for the page's 自訂 date range.
 
 Reads (never writes) tw-market-data/raw/{twse_insti,tpex_insti,twse_quotes,tpex_quotes}/YYYY/YYYYMMDD.json.gz.
 Keeps the dealer split the main database drops: dealer own-account (自行買賣) vs dealer hedging (避險).
@@ -11,7 +13,8 @@ A whole trading day missing from any of the four sources -> the build stops (no 
 """
 import argparse, glob, gzip, json, os, re, sys, datetime as dt
 
-PERIODS = [1, 5, 22]
+PERIODS = [1, 5, 20]
+DAYS_FROM = "20260810"   # first day with every source (margin files start here); the 自訂 range can start no earlier
 
 def num(s):
     if s is None: return None
@@ -175,10 +178,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--themes", help="JSON {theme name: [codes]} for the 自編主題族群 view")
-    ap.add_argument("--days", type=int, default=max(PERIODS) + 1)
+    ap.add_argument("--days-dir", help="write one compact JSON per trading day since DAYS_FROM here (for the 自訂 range)")
     a = ap.parse_args()
     root = os.path.expanduser(a.root)
-    days = trading_days(root)[-a.days:]
+    alld = trading_days(root)
+    days = [d for d in alld if d >= DAYS_FROM]
+    if len(days) < max(PERIODS) + 1: days = alld[-(max(PERIODS) + 1):]
     per_day, mkt_day = [], []
     for ymd in days:
         rows, mkt = day_rows(root, ymd); per_day.append((ymd, rows)); mkt_day.append(mkt)
@@ -248,7 +253,7 @@ def main():
         offs = [official_totals(root, ymd) for ymd in days[-n:]]
         for k in ("f", "t", "d"): market["off_" + k] = None if any(o is None for o in offs) else sum(o[k] for o in offs)
         market["m"] = None if any(x["m"] is None for x in mk) else sum(x["m"] for x in mk)
-        periods[str(n)] = dict(start=days[-n], end=days[-1], rows=rows, market=market, all=allrows)
+        periods[str(n)] = dict(n=n, start=days[-n], end=days[-1], rows=rows, market=market, all=allrows)
 
     # units outstanding (TPEx publishes 發行股數 for its listings) — change over each window
     units = {}
@@ -260,8 +265,26 @@ def main():
             if is_etf(c) and o["units"] and c in a0 and a0[c]["units"]:
                 units.setdefault(c, {})[str(n)] = o["units"] - a0[c]["units"]
 
+    # one compact file per trading day: amounts in 萬元 with 1 decimal (null = missing), for the page's 自訂 range
+    if a.days_dir:
+        os.makedirs(a.days_dir, exist_ok=True)
+        r1 = lambda x: None if x is None else round(x / 1e3) / 10
+        for i, (ymd, rows) in enumerate(per_day):
+            dd = daily[i]; allrows = []
+            for c in sorted(dd):
+                v = [r1(x) for x in dd[c]["amt"]]
+                if not any(v) and not dd[c]["val"]: continue
+                allrows.append([c] + v + [r1(dd[c]["val"])])
+            mk = mkt_day[i]; off = official_totals(root, ymd)
+            rec = dict(d=ymd, mkt=dict(val=round(mk["val"]), m=None if mk["m"] is None else round(mk["m"]),
+                                       off=None if off is None else {k: round(v) for k, v in off.items()}),
+                       units={c: o["units"] for c, o in rows.items() if is_etf(c) and o["units"]}, all=allrows)
+            with open(os.path.join(a.days_dir, ymd + ".json"), "w", encoding="utf-8") as fh:
+                json.dump(rec, fh, ensure_ascii=False, separators=(",", ":"))
+
     out = dict(asof=days[-1], built_utc=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-               trading_days=days, periods=periods, units_change=units, securities=secs,
+               trading_days=days, periods=periods, days_from=days[0],
+               etf_meta={c: [m["name"], m["market"], m["type"]] for c, m in meta.items()}, units_change=units, securities=secs,
                themes={k: v for k, v in (json.load(open(a.themes, encoding="utf-8")) if a.themes else {}).items() if not k.startswith("_")},
                source="TWSE T86 / MI_INDEX / MI_MARGN, TPEx 三大法人日報 / 上櫃收盤行情 / 融資融券餘額")
     with open(a.out, "w", encoding="utf-8") as fh: json.dump(out, fh, ensure_ascii=False, separators=(",", ":"))

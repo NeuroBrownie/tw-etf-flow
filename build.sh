@@ -28,10 +28,26 @@ python3 fetch_margin.py twse_bfi82u --root "$DB" --start "$START" --end "$END" -
 python3 fetch_margin.py tpex_insti_sum --root "$DB" --start "$START" --end "$END" --pause 2
 
 # 2) data + page
-python3 build_data.py --root "$DB" --themes themes.json --out build/data.json
+python3 build_data.py --root "$DB" --themes themes.json --out build/data.json --days-dir build/days
 python3 render_page.py --data build/data.json --template template.html --sankey sankey_template.html --out build/page.html
 python3 -c "import json;print(json.load(open('build/data.json'))['asof'])" > out/asof
-python3 -c "import json,hashlib;d=json.load(open('build/data.json'));d.pop('built_utc');print(hashlib.sha256(json.dumps(d,sort_keys=True).encode()).hexdigest())" > out/data_hash
+# day files for the 自訂 range: copy only new/changed ones to out/days and list them in out/days_changed.txt (the task pushes those)
+python3 - <<'PY'
+import glob, hashlib, os, shutil
+os.makedirs("out/days", exist_ok=True); changed = []
+for f in sorted(glob.glob("build/days/*.json")):
+    o = os.path.join("out/days", os.path.basename(f))
+    if not os.path.exists(o) or open(o, "rb").read() != open(f, "rb").read():
+        shutil.copyfile(f, o); changed.append(os.path.basename(f))
+open("out/days_changed.txt", "w").write("".join(c + "\n" for c in changed))
+print(f"day files: {len(glob.glob('out/days/*.json'))} total, {len(changed)} new or changed")
+PY
+python3 -c "
+import json,hashlib,glob
+d=json.load(open('build/data.json'));d.pop('built_utc')
+h=hashlib.sha256(json.dumps(d,sort_keys=True).encode())
+for f in sorted(glob.glob('out/days/*.json')): h.update(open(f,'rb').read())
+print(h.hexdigest())" > out/data_hash
 
 # 3) publish copy (public page; owner removed the password on 2026-11-20)
 BEFORE=$(date +%s)

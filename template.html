@@ -17,6 +17,13 @@ header.top .tabs button,header.top .tabs a{border-bottom-left-radius:0;border-bo
 button:focus-visible,tr.clickable:focus-visible td,th:focus-visible{outline:2px solid #8ab4ff;outline-offset:-2px}
 h1{font-size:22px;margin:0 0 4px}
 .sub{color:var(--mute);font-size:13px}
+.custom{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:8px 0 2px;padding:10px 12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;font-size:14px}
+.custom[hidden]{display:none}
+.custom label{display:inline-flex;gap:6px;align-items:center;color:var(--mute)}
+.custom input{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:6px;padding:5px 8px;font:inherit;color-scheme:dark}
+.custom button{background:var(--accent);border:0;color:#fff;border-radius:6px;padding:6px 14px;font:inherit;font-weight:600;cursor:pointer}
+.custom button.ghost{background:none;border:1px solid var(--line);color:var(--mute);font-weight:400}
+.custom .cmsg{color:var(--mute);font-size:13px;flex-basis:100%}.custom .cmsg.err{color:#f5b942}
 .fresh{font-size:13px;color:var(--text);margin:2px 0 4px}.fresh .mute{color:var(--mute)}.fresh .warn{color:#f5b942}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
 .seg{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
@@ -64,6 +71,11 @@ tr.sel td{background:rgba(76,141,255,.12)}
   <h1>台股 ETF 法人進出表</h1>
   <div class="fresh" id="fresh"></div>
   <div class="sub" id="sub"></div>
+  <div class="custom" id="custom" hidden>
+    <label>起 <input type="date" id="cFrom"></label><label>迄 <input type="date" id="cTo"></label>
+    <button type="button" id="cGo">套用</button><button type="button" id="cX" class="ghost">關閉</button>
+    <span class="cmsg" id="cMsg"></span>
+  </div>
   <div class="tabs" id="tabs"><button data-v="table" class="on">表格</button><button data-v="flow">流向圖</button></div>
 </header>
 <div id="flowView"><iframe id="flowFrame" title="ETF 資金流向圖" srcdoc="<!--SANKEY-->"></iframe></div>
@@ -131,7 +143,7 @@ const fmtUnits = v => {
   return `<span class="${x > 0 ? 'up' : 'down'}">${x > 0 ? '+' : ''}${Math.round(x).toLocaleString('zh-TW')}</span>`;
 };
 const ymd = s => `${s.slice(0,4)}/${s.slice(4,6)}/${s.slice(6)}`;
-const PER = Object.keys(D.periods).map(Number).sort((a,b)=>a-b);
+const PER = Object.keys(D.periods).filter(k => k !== 'c').map(Number).sort((a,b)=>a-b);
 const TYPE_ORDER = ['台股市值/主題','台股高股息','主動式','槓桿','反向','海外股票','債券','商品期貨','平衡/多資產'];
 const S = {p: String(PER[PER.length-1]), type: null, q: '', sort: 'val', asc: false, all: false};
 try { const p = new URLSearchParams(location.hash.slice(1)).get('p'); if (p && D.periods[p]) S.p = p; } catch (e) {}
@@ -144,15 +156,19 @@ const units = (r) => (D.units_change[r.code] || {})[S.p] ?? null;
 function rowsNow() {
   return D.periods[S.p].rows;
 }
+const md = s => `${+s.slice(4,6)}/${+s.slice(6)}`;
+const customLabel = () => D.periods.c ? (D.periods.c.start === D.periods.c.end ? `自訂 ${md(D.periods.c.start)}` : `自訂 ${md(D.periods.c.start)}–${md(D.periods.c.end)}`) : '自訂';
+window.__customLabel = customLabel;
 function renderPeriods() {
   document.getElementById('periods').innerHTML = PER.map(n =>
-    `<button data-p="${n}" class="${String(n)===S.p?'on':''}">${n === 1 ? '1 日' : n + ' 日'}</button>`).join('');
+    `<button data-p="${n}" class="${String(n)===S.p?'on':''}">${n === 1 ? '1 日' : n + ' 日'}</button>`).join('') +
+    `<button data-p="c" class="${S.p==='c'?'on':''}">${customLabel()}</button>`;
 }
 function renderKpis(rows) {
   const s = k => sumK(rows, k);
   const P = D.periods[S.p];
   document.getElementById('sub').innerHTML =
-    `資料期間 ${ymd(P.start)} ～ ${ymd(P.end)}（${S.p} 個交易日）· 上市＋上櫃 · 金額單位：億元（≈ 估算）`;
+    `資料期間 ${ymd(P.start)} ～ ${ymd(P.end)}（${P.n} 個交易日）· 上市＋上櫃 · 金額單位：億元（≈ 估算）`;
   const k = [['ETF 外資', s('f')], ['ETF 投信', s('t')], ['ETF 自營（自行）', s('do')], ['ETF 法人合計（不含避險）', add(s('f'), s('t'), s('do'))]];
   document.getElementById('kpis').innerHTML = k.map(([l, v]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${fmt(v, 1)}</div></div>`).join('') +
     `<div class="kpi hedge"><div class="l">ETF 自營（避險）· 造市與對沖${infoBtn('證券商為了幫 ETF 造市、處理申購和買回而做的對沖買賣。這是 ETF 交易機制造成的，不代表看多或看空，所以用灰色顯示，也不算進「法人合計」。')}</div><div class="v">${fmtH(s('dh'))}</div></div>` +
@@ -197,9 +213,75 @@ function render() {
   const rows = rowsNow();
   renderPeriods(); renderKpis(rows); renderTypes(rows); renderList(rows);
 }
-function setPeriod(p) { if (!D.periods[p] || p === S.p) return; S.p = p; try { const h = new URLSearchParams(location.hash.slice(1)); h.set('p', p); history.replaceState(null, '', '#' + h); } catch (e) {} render(); }
-window.__setPeriod = setPeriod;   // the 流向圖 tab calls this so both tabs show the same period
-document.getElementById('periods').onclick = e => { const p = e.target.dataset.p; if (p) setPeriod(p); };
+function setHash() { try { const h = new URLSearchParams(location.hash.slice(1)); h.set('p', S.p);
+  if (S.p === 'c' && D.periods.c) { h.set('from', D.periods.c.start); h.set('to', D.periods.c.end); } else { h.delete('from'); h.delete('to'); }
+  history.replaceState(null, '', '#' + h); } catch (e) {} }
+function setPeriod(p, force) { if (!D.periods[p] || (p === S.p && !force)) return; S.p = p; setHash(); render();
+  try { fr.contentWindow.__flow.set(p, true); } catch (e) {} }
+
+// 自訂 range: one small file per trading day (days/YYYYMMDD.json, since D.days_from) is fetched only when needed
+const TD = D.trading_days, DAYC = {};
+const loadDay = d => DAYC[d] ||= fetch('days/' + d + '.json').then(r => { if (!r.ok) throw new Error(d); return r.json(); }).catch(e => { delete DAYC[d]; throw e; });
+const iso = s => `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6)}`, unIso = v => (v || '').replace(/-/g, '');
+const cMsg = (t, err) => { const m = document.getElementById('cMsg'); m.innerHTML = t; m.classList.toggle('err', !!err); };
+const HINT = `可選 ${ymd(D.days_from)} ～ ${ymd(D.asof)} 之間的交易日；只看一天就把「起」和「迄」選同一天。`;
+function openCustom() {
+  const box = document.getElementById('custom'), P = D.periods.c || D.periods[String(PER[PER.length-1])];
+  for (const id of ['cFrom', 'cTo']) { const el = document.getElementById(id); el.min = iso(D.days_from); el.max = iso(D.asof); }
+  document.getElementById('cFrom').value = iso(P.start); document.getElementById('cTo').value = iso(P.end);
+  box.hidden = false; cMsg(HINT);
+  try { box.scrollIntoView({block: 'nearest'}); } catch (e) {}
+}
+window.__openCustom = () => { if (D.periods.c) setPeriod('c'); openCustom(); };
+async function buildCustom(from, to) {
+  if (from > to) [from, to] = [to, from];
+  const ds = TD.filter(d => d >= from && d <= to);
+  if (!ds.length) throw new Error('none');
+  const i0 = TD.indexOf(ds[0]), prev = i0 > 0 ? TD[i0 - 1] : null;
+  let done = 0; const tick = () => cMsg(`載入中… ${++done}／${ds.length} 天`);
+  const files = await Promise.all(ds.map(d => loadDay(d).then(x => { tick(); return x; })));
+  const pf = prev ? await loadDay(prev).catch(() => null) : null;
+  const acc = {};
+  for (const F of files) for (const a of F.all) {
+    const x = acc[a[0]] ||= {s: [0, 0, 0, 0, 0], u: [0, 0, 0, 0, 0], val: 0};
+    for (let k = 0; k < 5; k++) { if (a[1 + k] === null) x.u[k] = 1; else x.s[k] += a[1 + k]; }
+    x.val += a[6] || 0;
+  }
+  const W = 1e4, all = [], rows = [];
+  for (const [c, x] of Object.entries(acc)) {
+    all.push([c, ...x.s.map((v, k) => x.u[k] ? null : Math.round(v)), Math.round(x.val)]);
+    const m = D.etf_meta[c]; if (!m) continue;
+    const v = x.s.map((v, k) => x.u[k] ? null : Math.round(v * W));
+    rows.push({code: c, name: m[0], market: m[1], type: m[2], f: v[0], t: v[1], do: v[2], dh: v[3], m: v[4], val: Math.round(x.val * W)});
+  }
+  const sum = f => files.reduce((p, F) => p === null || f(F) === null || f(F) === undefined ? null : p + f(F), 0);
+  const market = {val: sum(F => F.mkt.val), m: sum(F => F.mkt.m),
+    f: all.reduce((p, r) => p + (r[1] || 0), 0) * W, t: all.reduce((p, r) => p + (r[2] || 0), 0) * W,
+    d: all.reduce((p, r) => p + (r[3] || 0) + (r[4] || 0), 0) * W};
+  for (const k of ['f', 't', 'd']) market['off_' + k] = sum(F => F.mkt.off ? F.mkt.off[k] : null);
+  const last = files[files.length - 1];
+  for (const c in D.units_change) delete D.units_change[c].c;
+  if (pf) for (const [c, u] of Object.entries(last.units || {})) if (pf.units && pf.units[c]) (D.units_change[c] ||= {}).c = u - pf.units[c];
+  D.periods.c = {n: ds.length, start: ds[0], end: ds[ds.length - 1], rows, market, all};
+}
+async function applyCustom(from, to) {
+  const btn = document.getElementById('cGo');
+  if (!from || !to) { cMsg('請選「起」和「迄」兩個日期。', true); return; }
+  btn.disabled = true;
+  try {
+    await buildCustom(from, to);
+    const P = D.periods.c;
+    document.getElementById('cFrom').value = iso(P.start); document.getElementById('cTo').value = iso(P.end);
+    cMsg(`已套用：${ymd(P.start)} ～ ${ymd(P.end)}（${P.n} 個交易日）。${P.start !== (from < to ? from : to) || P.end !== (from < to ? to : from) ? '非交易日已略過。' : ''}`);
+    setPeriod('c', true);
+  } catch (e) {
+    cMsg(e.message === 'none' ? '這段期間沒有交易日，請重新選擇。' : '資料載入失敗，請稍後再試（需要連上網路）。', true);
+  } finally { btn.disabled = false; }
+}
+document.getElementById('cGo').onclick = () => applyCustom(unIso(document.getElementById('cFrom').value), unIso(document.getElementById('cTo').value));
+document.getElementById('cX').onclick = () => { document.getElementById('custom').hidden = true; };
+window.__setPeriod = p => setPeriod(p);   // the 流向圖 tab calls this so both tabs show the same period
+document.getElementById('periods').onclick = e => { const p = e.target.dataset.p; if (!p) return; if (p === 'c') window.__openCustom(); else setPeriod(p); };
 for (const id of ['types', 'list']) document.getElementById(id).addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.target.click(); } });
 document.getElementById('types').onclick = e => { const tr = e.target.closest('tr'); if (tr && tr.dataset.type) { S.type = S.type === tr.dataset.type ? null : tr.dataset.type; S.all = false; render(); } };
 document.getElementById('list').onclick = e => { const k = e.target.dataset.k; if (k) { if (S.sort === k) S.asc = !S.asc; else { S.sort = k; S.asc = ['code','name','type'].includes(k); } render(); } };
@@ -237,6 +319,8 @@ document.getElementById('tabs').onclick = e => { const v = e.target.dataset.v; i
 fr.addEventListener('load', () => { try { fr.contentWindow.addEventListener('click', () => setTimeout(fit, 30)); } catch (e) {}
   try { if (new URLSearchParams(location.hash.slice(1)).get('v') === 'flow') show('flow'); } catch (e) {} });
 addEventListener('resize', () => setTimeout(fit, 60));
+try { const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('p') === 'c' && h.get('from') && h.get('to')) { openCustom(); applyCustom(h.get('from'), h.get('to')); } } catch (e) {}
 </script>
 </body>
 </html>
