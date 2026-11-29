@@ -14,7 +14,7 @@ A whole trading day missing from any of the four sources -> the build stops (no 
 import argparse, glob, gzip, json, os, re, sys, datetime as dt
 
 PERIODS = [1, 5, 20]
-DAYS_FROM = "20260810"   # first day with every source (margin files start here); the 自訂 range can start no earlier
+DAYS_FROM = "20260102"   # first 2026 trading day; every source (incl. margin, official totals) is on disk from here; the 自訂 range can start no earlier
 
 def num(s):
     if s is None: return None
